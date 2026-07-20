@@ -220,10 +220,13 @@ def _call_ollama(system_prompt: str, user_message: str, config: dict) -> str:
     }
 
     request_body = json.dumps(payload).encode("utf-8")
+    headers = {"Content-Type": "application/json"}
+    if api_key := config.get("ollama_api_key"):
+        headers["Authorization"] = f"Bearer {api_key}"
     req = urllib.request.Request(
         f"{ollama_url}/api/chat",
         data=request_body,
-        headers={"Content-Type": "application/json"},
+        headers=headers,
         method="POST",
     )
 

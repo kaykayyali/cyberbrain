@@ -363,6 +363,20 @@ class TestOllamaBackend:
         assert body["options"]["temperature"] == 0.1
         assert body["options"]["num_predict"] == 4096
 
+    def test_sends_configured_api_key_as_bearer_token(self):
+        captured_request = {}
+
+        def fake_urlopen(req, timeout=None):
+            captured_request["authorization"] = req.get_header("Authorization")
+            return self._make_ollama_response('["beat"]')
+
+        config = make_config(backend="ollama", ollama_api_key="test-key")
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            _backends_module._call_ollama(SYSTEM_PROMPT, USER_MESSAGE, config)
+
+        assert captured_request["authorization"] == "Bearer test-key"
+
     def test_returns_parsed_response_content(self):
         """The text from message.content is returned."""
         config = make_config(backend="ollama", model="llama3.2")
