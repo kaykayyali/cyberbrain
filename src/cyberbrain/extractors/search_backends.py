@@ -48,6 +48,21 @@ class SearchResult:
     backend: str = ""  # which backend produced this result
 
 
+def _is_active_vault_note(note_path: str | Path, vault_path: str | Path) -> bool:
+    """Return whether a path is a visible file contained by the configured vault."""
+    path = Path(note_path).absolute()
+    vault = Path(vault_path).absolute()
+    try:
+        lexical_relative = path.relative_to(vault)
+        resolved_relative = path.resolve().relative_to(vault.resolve())
+    except (OSError, RuntimeError, ValueError):
+        return False
+    return path.is_file() and not any(
+        part.startswith(".")
+        for part in (*lexical_relative.parts, *resolved_relative.parts)
+    )
+
+
 # ---------------------------------------------------------------------------
 # SearchBackend Protocol
 # ---------------------------------------------------------------------------
@@ -333,29 +348,13 @@ class FTS5Backend:
         """
         import sys
 
-        vault_path = Path(self._vault).absolute()
-        vault = vault_path.resolve()
         with self._connect() as conn:
             rows = conn.execute("SELECT id, path FROM notes").fetchall()
-            stale_ids = []
-            for row in rows:
-                path = Path(row["path"])
-                try:
-                    lexical_relative = path.absolute().relative_to(vault_path)
-                except ValueError:
-                    lexical_relative = None
-                if lexical_relative is not None and any(
-                    part.startswith(".") for part in lexical_relative.parts
-                ):
-                    stale_ids.append(row["id"])
-                    continue
-                try:
-                    relative = path.resolve().relative_to(vault)
-                except (OSError, RuntimeError, ValueError):
-                    stale_ids.append(row["id"])
-                    continue
-                if not path.exists() or any(part.startswith(".") for part in relative.parts):
-                    stale_ids.append(row["id"])
+            stale_ids = [
+                row["id"]
+                for row in rows
+                if not _is_active_vault_note(row["path"], self._vault)
+            ]
             if not stale_ids:
                 return 0
             placeholders = ",".join("?" * len(stale_ids))
@@ -463,8 +462,25 @@ class HybridBackend:
         return f"hybrid ({self._model_name})"
 
     def prune_stale_notes(self) -> int:
-        """Prune the FTS layer used by shared curation and refresh callers."""
-        return self._fts5.prune_stale_notes()
+        """Prune stale paths from both Hybrid search layers."""
+        pruned = self._fts5.prune_stale_notes()
+        if self._index is None and not Path(self._manifest_path).exists():
+            return pruned
+        try:
+            self._load_or_create_index()
+            stale_keys = [
+                key
+                for key, path in enumerate(self._id_map)
+                if path and not _is_active_vault_note(path, self._vault)
+            ]
+            if stale_keys:
+                self._index.remove(stale_keys)  # type: ignore[reportOptionalMemberAccess]
+                for key in stale_keys:
+                    self._id_map[key] = ""
+                self._save_index()
+            return max(pruned, len(stale_keys))
+        except Exception:  # semantic cleanup is best-effort; query filtering still rejects stale paths
+            return pruned
 
     def _get_model(self):
         if self._model is None:
@@ -781,6 +797,8 @@ class HybridBackend:
                 if idx >= len(self._id_map):
                     continue
                 path = self._id_map[idx]
+                if not _is_active_vault_note(path, self._vault):
+                    continue
                 fm = _read_frontmatter(path)
                 results.append(
                     SearchResult(

@@ -592,6 +592,33 @@ class TestHybridBackendFallback:
         ):
             assert _prune_index({}) == 1
 
+    def test_prune_removes_stale_paths_from_public_hybrid_search(self, tmp_path):
+        """A pruned path cannot survive through the semantic side of Hybrid search."""
+        from cyberbrain.extractors.search_backends import HybridBackend
+
+        vault = tmp_path / "vault"
+        vault.mkdir()
+        backend = HybridBackend(
+            str(vault), str(tmp_path / "test.db"), "TaylorAI/bge-micro-v2"
+        )
+        outside = tmp_path / "Outside.md"
+        outside.write_text("# Outside\n", encoding="utf-8")
+        backend._fts5.index_note(str(outside), {"id": "outside", "title": "Outside"})
+        backend._id_map = [str(outside)]
+        backend._index = MagicMock()
+        match = MagicMock()
+        match.key = 0
+        match.distance = 0.1
+        backend._index.search.return_value = [match]
+
+        with (
+            patch.object(backend, "_embed", return_value=[0.1]),
+            patch.object(backend, "_save_index"),
+        ):
+            assert backend.prune_stale_notes() == 1
+            assert backend.search("outside") == []
+        backend._index.remove.assert_called_once_with([0])
+
 
 # ===========================================================================
 # SmartConnections import
