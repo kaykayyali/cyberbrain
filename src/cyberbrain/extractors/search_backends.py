@@ -402,6 +402,8 @@ class FTS5Backend:
 
         results = []
         for row in rows:
+            if not _is_active_vault_note(row["path"], self._vault):
+                continue
             try:
                 tags = json.loads(row["tags"] or "[]")
             except (json.JSONDecodeError, TypeError):

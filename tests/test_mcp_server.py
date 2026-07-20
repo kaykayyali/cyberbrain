@@ -25,6 +25,7 @@ All LLM calls and vault I/O are mocked. No real API calls.
 """
 
 import sys
+import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -872,6 +873,39 @@ class TestCbRecallSearchBackend:
             patch("cyberbrain.extractors.search_index.incremental_refresh"),
         ):
             result = cb_recall(query="uniquestaleneedle")
+
+        assert "No notes found" in result
+        assert ".trash" not in result
+
+    def test_recall_rejects_stale_hidden_fts_row_with_fresh_marker(self, tmp_path):
+        import cyberbrain.extractors.search_index as search_index
+        from cyberbrain.extractors.search_backends import FTS5Backend
+
+        vault = self._make_vault(tmp_path)
+        trash = vault / ".trash"
+        trash.mkdir()
+        deleted = trash / "Deleted.md"
+        deleted.write_text("legacytrashneedle", encoding="utf-8")
+        db = tmp_path / "search.db"
+        backend = FTS5Backend(str(vault), str(db))
+        backend.index_note(
+            str(deleted), {"id": "deleted", "title": "Deleted", "summary": ""}
+        )
+        marker = tmp_path / "scan-marker"
+        marker.write_text(str(time.time()), encoding="utf-8")
+        config = {
+            **BASE_CONFIG,
+            "vault_path": str(vault),
+            "search_backend": "fts5",
+            "search_db_path": str(db),
+        }
+
+        with (
+            patch.object(_recall_mod, "require_config", return_value=config),
+            patch.object(_recall_mod, "_get_search_backend", return_value=backend),
+            patch.object(search_index, "_SCAN_MARKER_PATH", marker),
+        ):
+            result = cb_recall(query="legacytrashneedle")
 
         assert "No notes found" in result
         assert ".trash" not in result
