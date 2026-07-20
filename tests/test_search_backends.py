@@ -573,6 +573,25 @@ class TestHybridBackendFallback:
                 {"id": "test", "title": "Test Note", "tags": [], "summary": "Test"},
             )
 
+    def test_shared_prune_reaches_hybrid_fts_index(self, tmp_path):
+        """The shared curation prune path must work with the auto-selected backend."""
+        from cyberbrain.extractors.search_backends import HybridBackend
+        from cyberbrain.mcp.shared import _prune_index
+
+        vault = tmp_path / "vault"
+        vault.mkdir()
+        backend = HybridBackend(
+            str(vault), str(tmp_path / "test.db"), "TaylorAI/bge-micro-v2"
+        )
+        outside = tmp_path / "Outside.md"
+        outside.write_text("# Outside\n", encoding="utf-8")
+        backend._fts5.index_note(str(outside), {"id": "outside", "title": "Outside"})
+
+        with patch(
+            "cyberbrain.mcp.shared._get_search_backend", return_value=backend
+        ):
+            assert _prune_index({}) == 1
+
 
 # ===========================================================================
 # SmartConnections import
@@ -765,6 +784,35 @@ class TestFTS5BackendAdditional:
         backend.index_note(str(note), meta)
 
         assert backend.prune_stale_notes() == 1
+
+    def test_prune_handles_hidden_symlink_alias_and_symlink_loop(self, tmp_path):
+        """Lexical hidden paths are excluded and resolve failures cannot abort pruning."""
+        vault = tmp_path / "vault"
+        visible = vault / "visible"
+        visible.mkdir(parents=True)
+        db = str(tmp_path / "test.db")
+        backend = FTS5Backend(str(vault), db)
+
+        hidden_alias = vault / ".trash"
+        try:
+            hidden_alias.symlink_to(visible, target_is_directory=True)
+        except OSError:
+            pytest.skip("symlinks unavailable")
+        hidden_note = hidden_alias / "Deleted.md"
+        hidden_note.write_text("# Deleted\n", encoding="utf-8")
+        backend.index_note(str(hidden_note), {"id": "hidden", "title": "Deleted"})
+
+        loop = vault / "loop"
+        loop.symlink_to(loop.name, target_is_directory=True)
+        live_note = vault / "Live.md"
+        live_note.write_text("# Live\n", encoding="utf-8")
+        backend.index_note(str(live_note), {"id": "loop", "title": "Loop"})
+        with sqlite3.connect(db) as conn:
+            conn.execute(
+                "UPDATE notes SET path = ? WHERE id = ?", (str(loop / "Ghost.md"), "loop")
+            )
+
+        assert backend.prune_stale_notes() == 2
 
     def test_prune_stale_notes_returns_zero_when_all_valid(self, tmp_path):
         """prune_stale_notes() returns 0 when all indexed files still exist."""

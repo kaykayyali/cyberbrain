@@ -333,15 +333,25 @@ class FTS5Backend:
         """
         import sys
 
-        vault = Path(self._vault).resolve()
+        vault_path = Path(self._vault).absolute()
+        vault = vault_path.resolve()
         with self._connect() as conn:
             rows = conn.execute("SELECT id, path FROM notes").fetchall()
             stale_ids = []
             for row in rows:
                 path = Path(row["path"])
                 try:
-                    relative = path.resolve().relative_to(vault)
+                    lexical_relative = path.absolute().relative_to(vault_path)
                 except ValueError:
+                    lexical_relative = None
+                if lexical_relative is not None and any(
+                    part.startswith(".") for part in lexical_relative.parts
+                ):
+                    stale_ids.append(row["id"])
+                    continue
+                try:
+                    relative = path.resolve().relative_to(vault)
+                except (OSError, RuntimeError, ValueError):
                     stale_ids.append(row["id"])
                     continue
                 if not path.exists() or any(part.startswith(".") for part in relative.parts):
@@ -451,6 +461,10 @@ class HybridBackend:
 
     def backend_name(self) -> str:
         return f"hybrid ({self._model_name})"
+
+    def prune_stale_notes(self) -> int:
+        """Prune the FTS layer used by shared curation and refresh callers."""
+        return self._fts5.prune_stale_notes()
 
     def _get_model(self):
         if self._model is None:
