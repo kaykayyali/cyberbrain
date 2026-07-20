@@ -856,6 +856,26 @@ class TestCbRecallSearchBackend:
 
         assert "No notes found" in result
 
+    def test_grep_fallback_ignores_hidden_notes(self, tmp_path):
+        vault = self._make_vault(tmp_path)
+        trash = vault / ".trash"
+        trash.mkdir()
+        (trash / "Deleted.md").write_text("uniquestaleneedle", encoding="utf-8")
+        config = {**BASE_CONFIG, "vault_path": str(vault)}
+        mock_backend = MagicMock()
+        mock_backend.search.return_value = []
+        mock_backend.backend_name.return_value = "hybrid"
+
+        with (
+            patch.object(_recall_mod, "require_config", return_value=config),
+            patch.object(_recall_mod, "_get_search_backend", return_value=mock_backend),
+            patch("cyberbrain.extractors.search_index.incremental_refresh"),
+        ):
+            result = cb_recall(query="uniquestaleneedle")
+
+        assert "No notes found" in result
+        assert ".trash" not in result
+
     def test_falls_back_to_grep_when_backend_raises(self, tmp_path):
         vault = self._make_vault(tmp_path)
         config = {**BASE_CONFIG, "vault_path": str(vault)}

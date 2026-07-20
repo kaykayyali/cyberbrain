@@ -2,7 +2,6 @@
 
 import os
 import re
-import subprocess
 import sys
 from datetime import UTC
 from pathlib import Path
@@ -242,55 +241,11 @@ def register(mcp: FastMCP) -> None:
                 results = []
 
         if not backend or not results:
-            # Grep fallback (always available)
-            terms = [w for w in re.split(r"\W+", query) if len(w) >= 3][:8]
-            if not terms:
-                raise ToolError(
-                    "Query too short — provide at least one word with 3+ characters."
-                )
-            found: dict[str, tuple[int, float]] = {}
-            for term in terms:
-                result = subprocess.run(
-                    ["grep", "-r", "-l", "--include=*.md", "-i", term, vault_path],
-                    capture_output=True,
-                    text=True,
-                )
-                for path in result.stdout.strip().splitlines():
-                    if path:
-                        try:
-                            mtime = found.get(path, (0, os.path.getmtime(path)))[1]
-                            count = found.get(path, (0, mtime))[0] + 1
-                            found[path] = (count, mtime)
-                        except OSError:
-                            pass
-            if not found:
+            from cyberbrain.extractors.search_backends import GrepBackend
+
+            results = GrepBackend(vault_path).search(query, top_k=max_results)
+            if not results:
                 return f"No notes found matching: {query}"
-            ranked_paths = sorted(
-                found, key=lambda p: (found[p][0], found[p][1]), reverse=True
-            )[:max_results]
-
-            from cyberbrain.extractors.search_backends import (
-                SearchResult,
-                _normalise_list,
-                _read_frontmatter,
-            )
-
-            results = []
-            for path in ranked_paths:
-                fm = _read_frontmatter(path)
-                results.append(
-                    SearchResult(
-                        path=path,
-                        title=fm.get("title", "") or Path(path).stem,
-                        summary=fm.get("summary", ""),
-                        tags=_normalise_list(fm.get("tags", [])),
-                        related=_normalise_list(fm.get("related", [])),
-                        note_type=fm.get("type", ""),
-                        date=str(fm.get("date", ""))[:10],
-                        score=float(found[path][0]),
-                        backend="grep",
-                    )
-                )
             backend_label = "grep"
 
         if not results:

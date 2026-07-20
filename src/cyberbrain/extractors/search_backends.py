@@ -120,13 +120,14 @@ class GrepBackend:
                 text=True,
             )
             for path in result.stdout.strip().splitlines():
-                if path:
-                    try:
-                        mtime = found.get(path, (0, os.path.getmtime(path)))[1]
-                    except OSError:
-                        mtime = 0.0
-                    count = found.get(path, (0, mtime))[0] + 1
-                    found[path] = (count, mtime)
+                if not path or not _is_active_vault_note(path, self._vault):
+                    continue
+                try:
+                    mtime = found.get(path, (0, os.path.getmtime(path)))[1]
+                except OSError:
+                    mtime = 0.0
+                count = found.get(path, (0, mtime))[0] + 1
+                found[path] = (count, mtime)
 
         ranked = sorted(found, key=lambda p: (found[p][0], found[p][1]), reverse=True)[
             :top_k
