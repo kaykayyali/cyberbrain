@@ -617,6 +617,7 @@ class TestHybridBackendFallback:
         ):
             assert backend.prune_stale_notes() == 1
             assert backend.search("outside") == []
+        assert backend._index.search.call_args.kwargs == {"count": 1}
         backend._index.remove.assert_called_once_with([0])
 
 
@@ -1497,6 +1498,7 @@ class TestHybridBackendLoadAndBuild:
             backend._load_or_create_index()
 
         mock_index_inst.load.assert_called_once()
+        assert mock_index_inst.search.call_args.kwargs == {"count": 1}
         assert backend._id_map == id_map
 
     def test_load_or_create_index_handles_load_failure(self, tmp_path, capsys):

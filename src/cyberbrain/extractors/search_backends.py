@@ -542,7 +542,7 @@ class HybridBackend:
         # Warm-up query to force page faults during init, not at query time
         zero_vec = np.zeros(dim, dtype=np.float32)
         if len(self._id_map) > 0:
-            self._index.search(zero_vec, k=1)
+            self._index.search(zero_vec, count=1)
 
     def _embed(self, text: str):
         """Embed a single text string. Returns numpy float32 array."""
@@ -789,7 +789,7 @@ class HybridBackend:
                 return []
 
             vec = self._embed(query)
-            matches = self._index.search(vec, k=min(top_k, len(self._id_map)))  # type: ignore[reportOptionalMemberAccess]  # _index loaded by _load_or_create_index
+            matches = self._index.search(vec, count=min(top_k, len(self._id_map)))  # type: ignore[reportOptionalMemberAccess]  # _index loaded by _load_or_create_index
 
             results = []
             for match in matches:
