@@ -269,6 +269,21 @@ class TestFTS5Backend:
         assert len(rows) == 1
         assert rows[0][0] == "Updated Title"
 
+    def test_replaces_derived_id_when_frontmatter_id_is_added(self, tmp_path):
+        """Adding an explicit ID must not leave a duplicate row for the same path."""
+        db = str(tmp_path / "test.db")
+        backend = FTS5Backend(str(tmp_path), db)
+        note = tmp_path / "My Note.md"
+        note.write_text("# My Note\n", encoding="utf-8")
+        backend.index_note(str(note), {"title": "My Note"})
+
+        meta = self._make_note(note)
+        backend.index_note(str(note), meta)
+
+        with sqlite3.connect(db) as conn:
+            rows = conn.execute("SELECT id FROM notes WHERE path = ?", (str(note),)).fetchall()
+        assert rows == [(meta["id"],)]
+
     def test_body_stripped_of_frontmatter_before_storage(self, tmp_path):
         """The body column in the DB does not contain the --- frontmatter marker."""
         db = str(tmp_path / "test.db")
@@ -725,6 +740,31 @@ class TestFTS5BackendAdditional:
         count = conn.execute("SELECT COUNT(*) FROM notes").fetchone()[0]
         conn.close()
         assert count == 0
+
+    def test_prune_stale_notes_removes_paths_outside_vault(self, tmp_path):
+        """An existing file outside the configured vault is not a valid index entry."""
+        vault = tmp_path / "vault"
+        vault.mkdir()
+        db = str(tmp_path / "test.db")
+        backend = FTS5Backend(str(vault), db)
+        note = tmp_path / "Outside.md"
+        meta = self._make_note(note)
+        backend.index_note(str(note), meta)
+
+        assert backend.prune_stale_notes() == 1
+
+    def test_prune_stale_notes_removes_hidden_vault_paths(self, tmp_path):
+        """Soft-deleted notes under .trash must not remain searchable."""
+        vault = tmp_path / "vault"
+        trash = vault / ".trash"
+        trash.mkdir(parents=True)
+        db = str(tmp_path / "test.db")
+        backend = FTS5Backend(str(vault), db)
+        note = trash / "Deleted.md"
+        meta = self._make_note(note)
+        backend.index_note(str(note), meta)
+
+        assert backend.prune_stale_notes() == 1
 
     def test_prune_stale_notes_returns_zero_when_all_valid(self, tmp_path):
         """prune_stale_notes() returns 0 when all indexed files still exist."""

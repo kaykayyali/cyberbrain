@@ -55,9 +55,9 @@ def _get_notes_from_index(
                 "SELECT path, title, summary, tags, related, type, scope, project FROM notes"
             ).fetchall()
 
-        all_titles = {
-            r[0] for r in conn.execute("SELECT title FROM notes").fetchall() if r[0]
-        }
+        title_rows = conn.execute("SELECT title, path FROM notes").fetchall()
+        all_titles = {r[0] for r in title_rows if r[0]}
+        all_titles.update(Path(r[1]).stem for r in title_rows)
         notes = [dict(row) for row in rows]
         # Attach the full title set for relation integrity checks
         for note in notes:
@@ -97,6 +97,7 @@ def _get_notes_from_filesystem(
         notes.append(fm)
 
     all_titles = {n.get("title", "") for n in notes if n.get("title")}
+    all_titles.update(Path(n["path"]).stem for n in notes)
     return notes, all_titles
 
 

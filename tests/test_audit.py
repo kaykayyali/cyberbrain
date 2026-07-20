@@ -164,6 +164,31 @@ class TestGetNotesFromIndex:
         # _all_titles should be attached
         assert "My Note" in notes[0]["_all_titles"]
 
+    def test_all_titles_include_filename_stems(self, tmp_path):
+        """Obsidian links resolve by filename even when frontmatter title differs."""
+        db_path = str(tmp_path / "search.db")
+        vault_path = str(tmp_path / "vault")
+        note_path = str(tmp_path / "vault" / "Agent Ticket Lifecycle.md")
+        _make_db(
+            db_path,
+            [
+                {
+                    "path": note_path,
+                    "title": "Workflow Hub",
+                    "summary": "A summary.",
+                    "tags": "[]",
+                    "related": "[]",
+                    "type": "resource",
+                    "scope": "general",
+                    "project": "",
+                }
+            ],
+        )
+
+        notes, _ = audit_mod._get_notes_from_index(db_path, None, vault_path)
+
+        assert {"Workflow Hub", "Agent Ticket Lifecycle"} <= notes[0]["_all_titles"]
+
     def test_returns_false_when_db_absent(self, tmp_path):
         """Fallback path: non-existent DB returns ([], False)."""
         db_path = str(tmp_path / "nonexistent.db")

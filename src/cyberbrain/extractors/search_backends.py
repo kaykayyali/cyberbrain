@@ -226,6 +226,20 @@ class FTS5Backend:
         note_id = metadata.get("id") or _derive_id(note_path)
 
         with self._connect() as conn:
+            # A note may gain or change its frontmatter ID after its first index.
+            # Path identity is stable, so remove rows and relations for obsolete IDs.
+            conn.execute(
+                """
+                DELETE FROM relations
+                WHERE from_id IN (
+                    SELECT id FROM notes WHERE path = ? AND id != ?
+                )
+                """,
+                (note_path, note_id),
+            )
+            conn.execute(
+                "DELETE FROM notes WHERE path = ? AND id != ?", (note_path, note_id)
+            )
             existing = conn.execute(
                 "SELECT content_hash FROM notes WHERE id = ?", (note_id,)
             ).fetchone()
@@ -313,15 +327,25 @@ class FTS5Backend:
 
     def prune_stale_notes(self) -> int:
         """
-        Remove notes from the index whose vault files no longer exist on disk.
+        Remove notes whose files are missing or outside the configured vault.
         Also deletes orphaned rows in the relations table.
         Returns the number of notes pruned.
         """
         import sys
 
+        vault = Path(self._vault).resolve()
         with self._connect() as conn:
             rows = conn.execute("SELECT id, path FROM notes").fetchall()
-            stale_ids = [row["id"] for row in rows if not Path(row["path"]).exists()]
+            stale_ids = []
+            for row in rows:
+                path = Path(row["path"])
+                try:
+                    relative = path.resolve().relative_to(vault)
+                except ValueError:
+                    stale_ids.append(row["id"])
+                    continue
+                if not path.exists() or any(part.startswith(".") for part in relative.parts):
+                    stale_ids.append(row["id"])
             if not stale_ids:
                 return 0
             placeholders = ",".join("?" * len(stale_ids))
