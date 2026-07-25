@@ -117,7 +117,7 @@ def update_search_index(note_path: str, metadata: dict, config: dict) -> None:
         )
 
 
-def build_full_index(config: dict) -> None:
+def build_full_index(config: dict) -> bool:
     """
     Build or rebuild the full search index from the vault.
 
@@ -131,7 +131,7 @@ def build_full_index(config: dict) -> None:
             "[search_index] No backend available — skipping index build.",
             file=sys.stderr,
         )
-        return
+        return False
 
     print(
         f"[search_index] Building index with backend: {backend.backend_name()}",
@@ -139,10 +139,12 @@ def build_full_index(config: dict) -> None:
     )
     try:
         backend.build_index()
+        return True
     except (
         Exception
     ) as e:  # intentional: index build failure is non-fatal; search degrades to grep
         print(f"[search_index] Index build failed: {e}", file=sys.stderr)
+        return False
 
 
 def active_backend_name(config: dict) -> str:

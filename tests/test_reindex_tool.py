@@ -73,7 +73,9 @@ class TestCbReindexNoVault:
         with patch.object(
             reindex_mod,
             "require_config",
-            side_effect=ToolError("Cyberbrain is not configured. Run /cyberbrain:config to set up your vault."),
+            side_effect=ToolError(
+                "Cyberbrain is not configured. Run /cyberbrain:config to set up your vault."
+            ),
         ):
             with pytest.raises(ToolError, match="not configured"):
                 _cb_reindex()()
@@ -108,12 +110,26 @@ class TestCbReindexRebuild:
         with (
             patch.object(reindex_mod, "require_config", return_value=config),
             patch.object(reindex_mod, "_get_search_backend", return_value=backend),
-            patch.object(reindex_mod.search_index, "build_full_index") as mock_build,
+            patch.object(
+                reindex_mod.search_index, "build_full_index", return_value=True
+            ) as mock_build,
         ):
             result = _cb_reindex()(rebuild=True)
         mock_build.assert_called_once_with(config)
         assert "fully rebuilt" in result
         assert str(tmp_path) in result
+
+    def test_rebuild_reports_backend_failure(self, tmp_path):
+        config = {"vault_path": str(tmp_path)}
+        with (
+            patch.object(reindex_mod, "require_config", return_value=config),
+            patch.object(reindex_mod, "_get_search_backend", return_value=MagicMock()),
+            patch.object(
+                reindex_mod.search_index, "build_full_index", return_value=False
+            ),
+            pytest.raises(RuntimeError, match="rebuild failed"),
+        ):
+            _cb_reindex()(rebuild=True)
 
 
 # ---------------------------------------------------------------------------

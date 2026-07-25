@@ -1053,6 +1053,23 @@ class TestHybridBackendFull:
         assert manifest["model_name"] == "TaylorAI/bge-micro-v2"
         assert len(manifest["id_map"]) == 2
 
+    def test_build_index_reports_when_every_embedding_fails(self, tmp_path):
+        """A zero-vector rebuild is a reported failure, not false success."""
+        backend = self._make_hybrid_with_mocks(tmp_path)
+        (tmp_path / "Note.md").write_text("# Note\n", encoding="utf-8")
+
+        with (
+            patch.object(
+                backend, "_try_import_smart_connections_index", return_value=False
+            ),
+            patch.object(backend, "_embed_note", side_effect=RuntimeError("offline")),
+            patch.object(backend, "_save_index") as save,
+            pytest.raises(RuntimeError, match="zero vectors"),
+        ):
+            backend.build_index()
+
+        save.assert_not_called()
+
     def test_save_index_handles_exception_gracefully(self, tmp_path, capsys):
         """_save_index() catching an error logs it and doesn't raise."""
         backend = self._make_hybrid_with_mocks(tmp_path)
@@ -1639,7 +1656,7 @@ class TestHybridBackendLoadAndBuild:
         # (no error = success)
 
     def test_build_index_logs_embed_note_exception(self, tmp_path, capsys):
-        """When _embed_note raises during build_index, exception is logged and build continues."""
+        """When every _embed_note call fails, the rebuild reports failure."""
         from cyberbrain.extractors.search_backends import HybridBackend
 
         db = str(tmp_path / "test.db")
@@ -1669,7 +1686,8 @@ class TestHybridBackendLoadAndBuild:
                     backend, "_embed_note", side_effect=RuntimeError("embed failed")
                 ):
                     with patch.object(backend, "_save_index"):
-                        backend.build_index()
+                        with pytest.raises(RuntimeError, match="zero vectors"):
+                            backend.build_index()
 
         captured = capsys.readouterr()
         assert "Embedding failed" in captured.err or "failed" in captured.err.lower()

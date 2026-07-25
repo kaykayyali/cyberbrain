@@ -52,7 +52,10 @@ def register(mcp: FastMCP) -> None:
             )
 
         if rebuild:
-            search_index.build_full_index(config)
+            if not search_index.build_full_index(config):
+                raise RuntimeError(
+                    "Search index rebuild failed; keyword fallback remains available. Check service logs."
+                )
             return f"Search index fully rebuilt. Vault: {vault_path}"
 
         if prune:

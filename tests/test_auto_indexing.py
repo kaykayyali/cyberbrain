@@ -398,6 +398,7 @@ class TestCbReindexRebuildFix:
 
         def fake_build(cfg):
             build_called.append(cfg)
+            return True
 
         with (
             patch("cyberbrain.mcp.shared._load_config", return_value=config),

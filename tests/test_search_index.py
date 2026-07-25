@@ -155,9 +155,10 @@ class TestBuildFullIndex:
         config = {"vault_path": str(tmp_path)}
 
         with patch.object(si, "_get_backend", return_value=mock_backend):
-            si.build_full_index(config)
+            result = si.build_full_index(config)
 
         mock_backend.build_index.assert_called_once()
+        assert result is True
 
     def test_logs_backend_name(self, tmp_path, capsys):
         """stderr contains the backend name."""
@@ -176,10 +177,11 @@ class TestBuildFullIndex:
         config = {"vault_path": str(tmp_path)}
 
         with patch.object(si, "_get_backend", return_value=None):
-            si.build_full_index(config)
+            result = si.build_full_index(config)
 
         captured = capsys.readouterr()
         assert "No backend" in captured.err or "no backend" in captured.err.lower()
+        assert result is False
 
 
 # ===========================================================================
@@ -227,10 +229,11 @@ class TestBuildFullIndexExceptions:
         config = {"vault_path": str(tmp_path)}
 
         with patch.object(si, "_get_backend", return_value=mock_backend):
-            si.build_full_index(config)  # should not raise
+            result = si.build_full_index(config)  # should not raise
 
         captured = capsys.readouterr()
         assert "failed" in captured.err.lower() or "error" in captured.err.lower()
+        assert result is False
 
 
 class TestActiveBackendNameExceptions:

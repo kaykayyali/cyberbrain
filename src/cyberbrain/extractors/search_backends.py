@@ -606,19 +606,32 @@ class HybridBackend:
             file=sys.stderr,
         )
         vault = Path(self._vault)
+        attempted = 0
+        embedded = 0
+        failed = 0
         for md_file in vault.rglob("*.md"):
+            attempted += 1
             fm = _read_frontmatter(str(md_file))
+            before = len(self._id_map)
             try:
                 self._embed_note(str(md_file), fm)
+                if len(self._id_map) > before:
+                    embedded += 1
             except Exception as e:  # intentional: individual note embedding failure is non-fatal; continue building
+                failed += 1
                 print(
                     f"[search_backends] Embedding failed for {md_file.name}: {e}",
                     file=sys.stderr,
                 )
 
+        if attempted and embedded == 0:
+            raise RuntimeError(
+                f"Semantic index produced zero vectors ({failed}/{attempted} embeddings failed)"
+            )
+
         self._save_index()
         print(
-            f"[search_backends] Semantic index built: {len(self._id_map)} notes",
+            f"[search_backends] Semantic index built: {len(self._id_map)} notes ({failed} failed)",
             file=sys.stderr,
         )
 
