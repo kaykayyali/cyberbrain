@@ -7,7 +7,7 @@ Three tiers of increasing capability:
 
   grep    — stdlib only; plain keyword match (current behaviour)
   fts5    — stdlib sqlite3; BM25 keyword search with length normalisation
-  hybrid  — fastembed + usearch; BM25 + semantic (HNSW), fused via RRF
+  hybrid  — embeddings + usearch; BM25 + semantic (HNSW), fused via RRF
 
 Select via cyberbrain.json:
   "search_backend": "auto"   # try hybrid → fts5 → grep (default)
@@ -17,6 +17,7 @@ Select via cyberbrain.json:
 
 Embedding model is configurable:
   "embedding_model": "TaylorAI/bge-micro-v2"   # default; compatible with Smart Connections
+  "embedding_url": "http://host/v1/embeddings" # optional OpenAI-compatible remote endpoint
 """
 
 from __future__ import annotations
@@ -402,8 +403,8 @@ class HybridBackend:
     """
     Hybrid search: BM25 keyword (FTS5) + semantic (USearch HNSW), fused with RRF.
 
-    Requires: fastembed, usearch (install into MCP venv)
-    Falls back gracefully: if usearch/fastembed unavailable, delegates to FTS5Backend.
+    Requires: usearch plus FastEmbed or a remote embedding_url.
+    Falls back gracefully: if the semantic layer is unavailable, delegates to FTS5Backend.
 
     Embedding model: configurable via embedding_model in cyberbrain.json.
     Default: TaylorAI/bge-micro-v2 (384-dim, ~22.9 MB, compatible with Smart Connections).
@@ -414,10 +415,17 @@ class HybridBackend:
 
     _RRF_K = 60  # standard RRF smoothing constant
 
-    def __init__(self, vault_path: str, db_path: str, model_name: str):
+    def __init__(
+        self,
+        vault_path: str,
+        db_path: str,
+        model_name: str,
+        embedding_url: str = "",
+    ):
         self._vault = vault_path
         self._db_path = db_path
         self._model_name = model_name
+        self._embedding_url = embedding_url
         self._fts5 = FTS5Backend(vault_path, db_path)
         self._usearch_path = str(Path(db_path).parent / "search-index.usearch")
         self._manifest_path = str(Path(db_path).parent / "search-index-manifest.json")
@@ -435,11 +443,15 @@ class HybridBackend:
             self._model = TextEmbedding(model_name=self._model_name)
         return self._model
 
-    def _load_or_create_index(self):
+    def _load_or_create_index(self, embedding_dim: int | None = None):
         """Load usearch HNSW index; validate manifest; rebuild if stale."""
         import sys
 
         if self._index is not None:
+            if embedding_dim is not None and self._index.ndim != embedding_dim:
+                raise RuntimeError(
+                    f"Embedding dimension {embedding_dim} does not match index dimension {self._index.ndim}"
+                )
             return
 
         import json  # noqa: I001
@@ -451,7 +463,7 @@ class HybridBackend:
         manifest_path = Path(self._manifest_path)
         index_path = Path(self._usearch_path)
 
-        dim = 384  # bge-micro-v2 and bge-small both use 384 dims
+        dim = embedding_dim or 384
         if manifest_path.exists():
             try:
                 manifest = json.loads(manifest_path.read_text())
@@ -463,7 +475,18 @@ class HybridBackend:
                     )
                     if index_path.exists():
                         index_path.unlink()
-                dim = manifest.get("embedding_dim", 384)
+                else:
+                    manifest_dim = manifest.get("embedding_dim", 384)
+                    if embedding_dim is not None and manifest_dim != embedding_dim:
+                        print(
+                            f"[search_backends] Index dimension {manifest_dim} does not match "
+                            f"model dimension {embedding_dim} — rebuilding index.",
+                            file=sys.stderr,
+                        )
+                        if index_path.exists():
+                            index_path.unlink()
+                    else:
+                        dim = manifest_dim
             except (
                 Exception
             ):  # intentional: malformed manifest is non-fatal; fall back to default dim
@@ -488,11 +511,35 @@ class HybridBackend:
         # Warm-up query to force page faults during init, not at query time
         zero_vec = np.zeros(dim, dtype=np.float32)
         if len(self._id_map) > 0:
-            self._index.search(zero_vec, k=1)
+            self._index.search(zero_vec, count=1)
 
     def _embed(self, text: str):
         """Embed a single text string. Returns numpy float32 array."""
         import numpy as np  # type: ignore[import-not-found]  # optional dependency
+
+        if self._embedding_url:
+            import json
+            import urllib.request
+
+            request = urllib.request.Request(
+                self._embedding_url,
+                data=json.dumps({"model": self._model_name, "input": [text]}).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    payload = json.loads(response.read())
+                embedding = payload["data"][0]["embedding"]
+                vector = np.asarray(embedding, dtype=np.float32)
+                if (
+                    vector.ndim != 1
+                    or not vector.size
+                    or not np.all(np.isfinite(vector))
+                ):
+                    raise ValueError("embedding must be a finite, non-empty vector")
+                return vector
+            except (OSError, KeyError, IndexError, TypeError, ValueError) as exc:
+                raise RuntimeError(f"Remote embedding request failed: {exc}") from exc
 
         model = self._get_model()
         vecs = list(model.embed([text]))
@@ -517,8 +564,6 @@ class HybridBackend:
         """Compute and store embedding for a note's metadata fields."""
         import json
 
-        self._load_or_create_index()
-
         # Only embed title + summary + tags (not full body) — these LLM-generated fields
         # are optimised for search signal; full body dilutes with prose and code.
         title = metadata.get("title", "") or Path(note_path).stem
@@ -537,6 +582,7 @@ class HybridBackend:
             return
 
         vec = self._embed(embed_text)
+        self._load_or_create_index(len(vec))
         note_id = len(self._id_map)
         self._id_map.append(note_path)
         self._index.add(note_id, vec)  # type: ignore[reportOptionalMemberAccess]  # _index loaded by _load_or_create_index
@@ -735,7 +781,7 @@ class HybridBackend:
                 return []
 
             vec = self._embed(query)
-            matches = self._index.search(vec, k=min(top_k, len(self._id_map)))  # type: ignore[reportOptionalMemberAccess]  # _index loaded by _load_or_create_index
+            matches = self._index.search(vec, count=min(top_k, len(self._id_map)))  # type: ignore[reportOptionalMemberAccess]  # _index loaded by _load_or_create_index
 
             results = []
             for match in matches:
@@ -816,12 +862,14 @@ def get_search_backend(config: dict) -> SearchBackend:
 
     Config keys:
       search_backend  — "auto" | "hybrid" | "fts5" | "grep"  (default: "auto")
-      embedding_model — HuggingFace model name                 (default: TaylorAI/bge-micro-v2)
+      embedding_model — embedding model name                   (default: TaylorAI/bge-micro-v2)
+      embedding_url   — OpenAI-compatible embeddings endpoint  (optional)
     """
 
     vault_path = config.get("vault_path", "")
     db_path = config.get("search_db_path", str(_search_db_path()))
     model_name = config.get("embedding_model", _DEFAULT_MODEL)
+    embedding_url = config.get("embedding_url", "")
     preference = config.get("search_backend", "auto")
 
     def _has_fastembed() -> bool:
@@ -847,16 +895,16 @@ def get_search_backend(config: dict) -> SearchBackend:
         return FTS5Backend(vault_path, db_path)
 
     if preference == "hybrid":
-        if not _has_fastembed() or not _has_usearch():
+        if not _has_usearch() or (not embedding_url and not _has_fastembed()):
             raise RuntimeError(
-                "search_backend is set to 'hybrid' but fastembed and/or usearch are not installed. "
-                "Install them: ~/.claude/cyberbrain/venv/bin/pip install fastembed usearch==2.23.0"
+                "search_backend is set to 'hybrid' but its semantic dependencies are unavailable. "
+                "Configure embedding_url or install fastembed, and install usearch==2.23.0."
             )
-        return HybridBackend(vault_path, db_path, model_name)
+        return HybridBackend(vault_path, db_path, model_name, embedding_url)
 
     # "auto" — try best available
-    if _has_fastembed() and _has_usearch():
-        return HybridBackend(vault_path, db_path, model_name)
+    if _has_usearch() and (embedding_url or _has_fastembed()):
+        return HybridBackend(vault_path, db_path, model_name, embedding_url)
 
     # FTS5 is available in most Python builds; fall back to GrepBackend if not
     try:

@@ -498,6 +498,23 @@ class TestGetSearchBackend:
             with pytest.raises(RuntimeError, match="fastembed"):
                 get_search_backend(config)
 
+    def test_remote_hybrid_does_not_require_fastembed(self, tmp_path):
+        """A remote embedding URL keeps model inference off the local host."""
+        from cyberbrain.extractors.search_backends import HybridBackend
+
+        config = {
+            "vault_path": str(tmp_path),
+            "search_backend": "hybrid",
+            "search_db_path": str(tmp_path / "test.db"),
+            "embedding_model": "embedgemma:300m",
+            "embedding_url": "http://big-red/v1/embeddings",
+        }
+        with patch.dict(sys.modules, {"fastembed": None, "usearch": MagicMock()}):
+            backend = get_search_backend(config)
+
+        assert isinstance(backend, HybridBackend)
+        assert backend._embedding_url == "http://big-red/v1/embeddings"
+
 
 # ===========================================================================
 # HybridBackend graceful degradation
@@ -557,6 +574,70 @@ class TestHybridBackendFallback:
                 str(note),
                 {"id": "test", "title": "Test Note", "tags": [], "summary": "Test"},
             )
+
+    def test_remote_embed_posts_openai_compatible_request(self, tmp_path):
+        """Remote mode sends text to the configured endpoint and returns its vector."""
+        from cyberbrain.extractors.search_backends import HybridBackend
+
+        backend = HybridBackend(
+            str(tmp_path),
+            str(tmp_path / "test.db"),
+            "embedgemma:300m",
+            "http://big-red/v1/embeddings",
+        )
+        response = MagicMock()
+        response.__enter__.return_value.read.return_value = json.dumps(
+            {"data": [{"embedding": [0.1, 0.2, 0.3]}]}
+        ).encode()
+
+        with patch("urllib.request.urlopen", return_value=response) as urlopen:
+            vector = backend._embed("vehicle mechanic")
+
+        request = urlopen.call_args.args[0]
+        assert request.full_url == "http://big-red/v1/embeddings"
+        assert json.loads(request.data) == {
+            "model": "embedgemma:300m",
+            "input": ["vehicle mechanic"],
+        }
+        assert vector.tolist() == pytest.approx([0.1, 0.2, 0.3])
+
+    def test_new_index_uses_remote_vector_dimension(self, tmp_path):
+        """A new USearch index takes its dimension from the remote model response."""
+        import numpy as np
+
+        from cyberbrain.extractors.search_backends import HybridBackend
+
+        backend = HybridBackend(
+            str(tmp_path),
+            str(tmp_path / "test.db"),
+            "embedgemma:300m",
+            "http://big-red/v1/embeddings",
+        )
+        note = tmp_path / "Engine Repair.md"
+        note.write_text("# Engine Repair\n", encoding="utf-8")
+        index = MagicMock()
+        index_type = MagicMock(return_value=index)
+        usearch_index = MagicMock(Index=index_type)
+
+        with (
+            patch.dict(
+                sys.modules,
+                {
+                    "usearch": MagicMock(index=usearch_index),
+                    "usearch.index": usearch_index,
+                },
+            ),
+            patch.object(
+                backend, "_embed", return_value=np.zeros(768, dtype=np.float32)
+            ),
+        ):
+            backend._embed_note(
+                str(note),
+                {"title": "Engine Repair", "summary": "Vehicle mechanic", "tags": []},
+            )
+
+        index_type.assert_called_once_with(ndim=768, metric="cos", dtype="f32")
+        index.add.assert_called_once()
 
 
 # ===========================================================================
@@ -978,6 +1059,7 @@ class TestHybridBackendFull:
         assert len(results) == 1
         assert results[0].path == str(note)
         assert results[0].backend == "semantic"
+        assert backend._index.search.call_args.kwargs == {"count": 1}
 
     def test_semantic_search_skips_out_of_range_index(self, tmp_path):
         """Index keys beyond id_map length are skipped silently."""

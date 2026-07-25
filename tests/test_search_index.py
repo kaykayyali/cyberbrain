@@ -77,6 +77,22 @@ class TestGetBackend:
 
         assert b1 is not b2
 
+    def test_different_embedding_url_produces_different_cached_entry(self, tmp_path):
+        """Changing the remote endpoint must not reuse the previous backend."""
+        with patch(
+            "cyberbrain.extractors.search_backends.get_search_backend",
+            side_effect=[MagicMock(), MagicMock()],
+        ) as factory:
+            first = si._get_backend(
+                {"vault_path": str(tmp_path), "embedding_url": "http://one"}
+            )
+            second = si._get_backend(
+                {"vault_path": str(tmp_path), "embedding_url": "http://two"}
+            )
+
+        assert first is not second
+        assert factory.call_count == 2
+
     def test_returns_none_on_import_error(self, tmp_path):
         """If get_search_backend raises ImportError, returns None without propagating."""
         config = {"vault_path": str(tmp_path), "search_backend": "fts5"}

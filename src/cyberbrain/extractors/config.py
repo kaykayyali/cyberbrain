@@ -46,6 +46,7 @@ class CyberbrainConfig(TypedDict, total=False):
     trash_folder: str
     search_backend: str
     embedding_model: str
+    embedding_url: str
     desktop_capture_mode: str
     working_memory_ttl: int
     quality_gate_enabled: bool

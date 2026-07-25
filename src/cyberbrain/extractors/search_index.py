@@ -79,7 +79,7 @@ def _get_backend(config: dict) -> SearchBackend | None:
     if not config.get("vault_path"):
         return None
 
-    cache_key = f"{config.get('vault_path')}::{config.get('search_backend', 'auto')}::{config.get('embedding_model', '')}"
+    cache_key = f"{config.get('vault_path')}::{config.get('search_backend', 'auto')}::{config.get('embedding_model', '')}::{config.get('embedding_url', '')}"
     if cache_key in _backend_cache:
         return _backend_cache[cache_key]
 
