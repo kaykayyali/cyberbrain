@@ -639,6 +639,38 @@ class TestHybridBackendFallback:
         index_type.assert_called_once_with(ndim=768, metric="cos", dtype="f32")
         index.add.assert_called_once()
 
+    def test_empty_remote_index_probes_vector_dimension(self, tmp_path):
+        """Remote mode never creates a guessed 384-dimensional empty index."""
+        import numpy as np
+
+        from cyberbrain.extractors.search_backends import HybridBackend
+
+        backend = HybridBackend(
+            str(tmp_path),
+            str(tmp_path / "test.db"),
+            "embedgemma:300m",
+            "http://big-red/v1/embeddings",
+        )
+        index_type = MagicMock(return_value=MagicMock())
+        usearch_index = MagicMock(Index=index_type)
+
+        with (
+            patch.dict(
+                sys.modules,
+                {
+                    "usearch": MagicMock(index=usearch_index),
+                    "usearch.index": usearch_index,
+                },
+            ),
+            patch.object(
+                backend, "_embed", return_value=np.zeros(768, dtype=np.float32)
+            ) as embed,
+        ):
+            backend._load_or_create_index()
+
+        embed.assert_called_once_with("")
+        index_type.assert_called_once_with(ndim=768, metric="cos", dtype="f32")
+
 
 # ===========================================================================
 # SmartConnections import

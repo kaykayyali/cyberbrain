@@ -459,6 +459,9 @@ class HybridBackend:
         import numpy as np  # noqa: I001  # type: ignore[import-not-found]  # optional dependency
         from usearch.index import Index  # noqa: I001  # type: ignore[import-not-found]  # optional dependency
 
+        if embedding_dim is None and self._embedding_url:
+            embedding_dim = len(self._embed(""))
+
         # Check manifest for model/dim consistency
         manifest_path = Path(self._manifest_path)
         index_path = Path(self._usearch_path)
